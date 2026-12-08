@@ -22,6 +22,7 @@ REVIEW_FIELDS = (
     "early_aperture_daughter",
     "detached_pion_replacement",
     "same_mass_recoil",
+    "muon_count_evidence",
 )
 
 

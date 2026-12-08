@@ -7,7 +7,7 @@ import numpy as np
 from finite_chains import factory, refine
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=3)
 def library(particle):
     """Render surveyed central straight paths at fixed emitting depths."""
     from charge_starts import allowed_chord
@@ -193,6 +193,7 @@ def compare(
     selected_gate=False,
     cone_moments=False,
     starts_per_family=2,
+    child_particles=None,
 ):
     from balanced_search import feasible
     from bare_residual_search import repair_energy
@@ -206,6 +207,10 @@ def compare(
     shortlist = []
     measured = [g for _, g, _ in optical]
     model = competition.model
+    children = (
+        dict.fromkeys((particle, "pion", "proton", "electron"))
+        if child_particles is None else child_particles
+    )
     ridge = measured_ridges
     label = "beam_endpoint_grid_"
     if receiver_screen or profile_parent or selected_gate:
@@ -232,7 +237,7 @@ def compare(
         point, ridges = ridge(competition, parent, expectation, bg, particle, measured)
         best = {}
         for j, (_, axis, opening, amplitude, span) in enumerate(ridges):
-            for child in dict.fromkeys((particle, "pion", "proton", "electron")):
+            for child in children:
                 reaction = particle, child
                 if reaction not in chart:
                     chart[reaction] = factory(competition.event, model.bg, reaction, 4)

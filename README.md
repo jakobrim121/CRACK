@@ -52,6 +52,10 @@ ring_count = prediction["fractions"].shape[1] - 1
 - The fitter selects prompt hits in `[-8, +7)` ns around the event's peak.
   Pass `prompt_window_ns=(low, high)` to supply your own final gate in the
   input clock. The likelihood uses that same half-open interval.
+- For beam muons, pass `incoming_particle="muon"` and a prompt window
+  derived from the beam trigger. The supplied window enables the
+  muon-specific review of extra rings. The command-line equivalent is
+  `--incoming-particle muon --prompt-window-ns LOW HIGH`.
 - The analytic path compares diffuse, optical and finite-track hypotheses
   using charge and first-pulse timing. It accounts for unhit active PMTs.
   With repeated prompt pulses on the same PMT, it uses the charge-only

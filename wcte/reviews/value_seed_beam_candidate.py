@@ -9,7 +9,7 @@ import time
 import numpy as np
 
 
-def fit(event, background, particle, *, budget=72, delta_scale=None, beam_survey=False):
+def fit(event, background, particle, *, budget=72, delta_scale=None, beam_survey=False, full_extent=False):
     import coupled_model
     from chain_comparison import counted
     from balanced_search import feasible
@@ -18,6 +18,13 @@ def fit(event, background, particle, *, budget=72, delta_scale=None, beam_survey
     from staged_physics.search import seeds
     from terminated_primary_chart import TerminatedPrimaryChart
     from surveyed_beam import penalty
+    from value_only_receiver import seed_log_likelihood
+
+    chart_type = TerminatedPrimaryChart
+    if full_extent:
+        from staged_physics.scattered_primary import ScatteredPrimaryChart
+
+        chart_type = ScatteredPrimaryChart
 
     class Incoming(coupled_model.Model):
         def __init__(self, order):
@@ -44,19 +51,22 @@ def fit(event, background, particle, *, budget=72, delta_scale=None, beam_survey
         def dimension(self):
             # One surveyed coordinate (entry z) is fixed; xy and direction
             # are fitted. Keep the original amplitude-counting convention.
-            return super().dimension - 1
+            return super().dimension - 1 - int(full_extent)
 
     tick = time.process_time()
     coarse = Incoming(4)
     starts = []
     for _, complete in seeds(coarse):
-        chart = TerminatedPrimaryChart(coarse, complete)
+        chart = chart_type(coarse, complete)
+        if full_extent:
+            x = chart.full(chart.initial)[0]
+            cost = penalty(particle, x)[0] if beam_survey else 0.
+            starts.append((seed_log_likelihood(coarse, x) - cost, x.copy()))
+            continue
         for fraction in (0.02, 0.05, 0.1, 0.2, 0.4, 0.7, 1.0):
             point = chart.initial.copy()
             point[-1] = fraction
             x = chart.full(point)[0]
-            from value_only_receiver import seed_log_likelihood
-
             cost = penalty(particle, x)[0] if beam_survey else 0.
             starts.append((seed_log_likelihood(coarse, x) - cost, x.copy()))
     x = max(starts, key=lambda r: r[0])[1]
@@ -71,7 +81,7 @@ def fit(event, background, particle, *, budget=72, delta_scale=None, beam_survey
             40,
             budget,
             full_likelihood=True,
-            chart=TerminatedPrimaryChart(model, x),
+            chart=chart_type(model, x),
             check_initial=True,
         )
         evaluations += int(result.nfev)

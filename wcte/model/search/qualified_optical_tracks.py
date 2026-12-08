@@ -9,7 +9,7 @@ from recoil_competitor import render
 from wctering.seeding.coherent_timing import N_PHASE
 
 
-def paths_for_cone(model, cone, photons):
+def paths_for_cone(model, cone, photons, particles=("electron", "muon", "pion", "proton")):
     """Match finite optical extent and brightness to a material's light yield."""
     point, axis = cone[:3], cone[3:6]
     water = allowed_chord(point, axis)
@@ -19,7 +19,7 @@ def paths_for_cone(model, cone, photons):
     if available < 0.012:
         return
     width = np.clip(cone[-1], *model.bounds[11])
-    for particle in ("electron", "muon", "pion", "proton"):
+    for particle in particles:
         m = material(particle)
         low = float(m["energy_at"](m["margin_mm"]))
         max_range = m["maximum_range_mm"] / 1000.0

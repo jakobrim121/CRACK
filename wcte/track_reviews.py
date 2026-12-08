@@ -16,6 +16,7 @@ class ReviewContext:
     beam_anchor: tuple | None = None
     early_mechanical: list = field(default_factory=list)
     classified: dict = field(default_factory=dict)
+    secondary_particles: tuple | None = None
 
     def qualify(self, records):
         """Evaluate each candidate's calorimetric assignment once per event."""
@@ -75,7 +76,7 @@ class ReviewContext:
         from terminal_residual import compare as terminal_tracks
         from matched_light_fields import compare as matched_fields
 
-        records = records + terminal_tracks(choice, common, optics)
+        records = records + terminal_tracks(choice, common, optics, self.secondary_particles)
         records = records + qualify(matched_fields(choice, common))
         if beam_anchor is not None:
             from late_beam_prefix import compare as late_prefixes

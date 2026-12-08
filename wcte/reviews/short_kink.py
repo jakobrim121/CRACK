@@ -7,7 +7,7 @@ from light_competition import Template
 from wcte.counting import track_counting
 
 
-def starts(competition, particle, record):
+def starts(competition, particle, record, *, split_fractions=None, angle_offsets=None):
     from balanced_search import feasible
     from bare_residual_search import repair_energy
     from chain_soft_search import canonical, split
@@ -17,7 +17,11 @@ def starts(competition, particle, record):
     x = np.asarray(record["parameters"])
     rules = track_counting.get()
     rows = []
-    for split_fraction in (0.12, 0.28, 0.46, 0.66, 0.84):
+    if split_fractions is None:
+        split_fractions = (0.12, 0.28, 0.46, 0.66, 0.84)
+    if angle_offsets is None:
+        angle_offsets = (0.0, 11.0, 26.0)
+    for split_fraction in split_fractions:
         divided = split(x[:12], split_fraction, particle, particle, 1.0)
         if divided is None:
             continue
@@ -26,7 +30,7 @@ def starts(competition, particle, record):
         side = np.cross(tangent, np.eye(3)[np.argmin(abs(tangent))])
         side /= np.linalg.norm(side)
         ortho = np.cross(tangent, side)
-        for angle in np.radians([rules.turn_offset(offset) for offset in (0.0, 11.0, 26.0)]):
+        for angle in np.radians([rules.turn_offset(offset) for offset in angle_offsets]):
             for phi in np.linspace(0.0, 2.0 * np.pi, 8, endpoint=False):
                 transverse = np.cos(phi) * side + np.sin(phi) * ortho
                 turned = outgoing.copy()

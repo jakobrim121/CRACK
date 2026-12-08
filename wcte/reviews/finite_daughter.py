@@ -258,7 +258,7 @@ def interrupted_electron(choice, reference, column, hadron):
     return trial
 
 
-def compare(choice,trials,geometries):
+def compare(choice,trials,geometries,particles=None):
     best={}
     for t in trials:
         if '_template' not in t:continue
@@ -275,7 +275,7 @@ def compare(choice,trials,geometries):
     for t,available in best.values():
         # The least luminous independent ridge carries the uncertain count.
         c,g=min(available,key=lambda cg:t['ring_amplitudes'][cg[0]])
-        starts=seeds(choice,t,c,g)
+        starts=seeds(choice,t,c,g) if particles is None else seeds(choice,t,c,g,particles)
         seen=set()
         for _,species,p,stop in starts:
             if species in seen:continue

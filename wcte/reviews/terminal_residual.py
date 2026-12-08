@@ -133,7 +133,7 @@ def shortlist(choice, leader, points, axes, *, count=2, per_clock=2):
     return unique
 
 
-def compare(choice, records, optics):
+def compare(choice, records, optics, particles=None):
     leader = max(records, key=lambda r: point(r, choice.event))
     if leader['count'] > 2:
         return []
@@ -149,7 +149,11 @@ def compare(choice, records, optics):
         if candidate is None:
             continue
         base, column, geo = candidate
-        starts.extend((v, species, path, stop, base, column) for v, species, path, stop in seeds(choice, base, column, geo))
+        candidates = (
+            seeds(choice, base, column, geo)
+            if particles is None else seeds(choice, base, column, geo, particles)
+        )
+        starts.extend((v, species, path, stop, base, column) for v, species, path, stop in candidates)
     tried = set()
     out = []
     for _, species, path, stop, base, column in sorted(starts, key=lambda a: -a[0]):

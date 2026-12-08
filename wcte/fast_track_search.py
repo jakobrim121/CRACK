@@ -86,6 +86,12 @@ def hypotheses(event, bank, particle, raw=None):
     choice.minimum = track_counting.get().min_track_pmts
     trials = [diffuse(choice)]
     reviews = ReviewContext(choice, particle)
+    beam_muon = particle == "muon" and raw is not None and raw.get("prompt_window_ns") is not None
+    # A beam-triggered muon can scatter or radiate. A pion or proton cannot
+    # replace the independently tagged incident particle in an optical ridge.
+    ridge_species = ("electron", "muon") if beam_muon else None
+    if beam_muon:
+        reviews.secondary_particles = ("electron",)
     optics = reviews.optics
     charged_by_shape = {}
     early_fit = None
@@ -100,7 +106,7 @@ def hypotheses(event, bank, particle, raw=None):
             reviews.soft_by_shape[field] = bounded_shapes(
                 model, geometry, template, ring
             )
-            charged_by_shape[field] = paths_for_ridge(model, geometry, template, ring)
+            charged_by_shape[field] = paths_for_ridge(model, geometry, template, ring, ridge_species)
 
     def single_margin(records):
         from simultaneous_turns import point
@@ -252,9 +258,30 @@ def hypotheses(event, bank, particle, raw=None):
             continue
         register_sources(n, geometry, template)
         test_template(template)
+    if particle == "muon" and 1 in optics:
+        from muon_prompt_history import compare as compare_muon, from_aperture, from_residual_ridges
+
+        single = next((trial for trial in trials if trial["label"] == "optical_1"), None)
+        if single is not None:
+            trials.extend(compare_muon(choice, single, optics[1][0]))
+        for trial in from_aperture(choice, compare_bends=2 in optics):
+            add(trial)
+        if 2 in optics:
+            for trial in from_residual_ridges(choice, optics):
+                add(trial)
+            from scattering_modes import alternatives
+
+            # Unresolved scattering along the same muon can explain a
+            # broad ring without a separate local turn.
+            continuous = [
+                trial for trial in trials
+                if trial["count"] == 1 and "_transport" in trial
+                and all(species == "muon" for species in trial["_transport"][0])
+            ]
+            trials.extend(alternatives(choice, continuous))
     from finite_daughter import compare as compare_daughters
 
-    trials.extend(compare_daughters(choice, trials, reviews.optical_origins))
+    trials.extend(compare_daughters(choice, trials, reviews.optical_origins, ridge_species))
     if particle in ("pion", "proton"):
         from residual_charged_track import compare as independent_segments
 
@@ -263,6 +290,10 @@ def hypotheses(event, bank, particle, raw=None):
 
         trials.extend(timed_geometry(choice, trials))
     final = reviews.finish(trials, choose)
+    if beam_muon:
+        from muon_count_evidence import compare as compare_muon_count
+
+        final = compare_muon_count(choice, final)
     if early_fit is None:
         return final
     from late_hadron_recovery import compare as check_recoil

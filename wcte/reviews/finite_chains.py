@@ -6,7 +6,7 @@ from light_competition import Template
 from wcte.counting import track_counting
 
 
-def factory(event, background, particles, order):
+def factory(event, background, particles, order, *, resolved_turn=False):
     from coupled_model import Model
     from staged_physics.primary import Aperture
 
@@ -33,7 +33,31 @@ def factory(event, background, particles, order):
             gradient[:2] = -2.0 * x[:2] / aperture.radius
             return np.vstack([super().inequality_jacobian(x), gradient])
 
-    return BeamChain()
+    if not resolved_turn:
+        return BeamChain()
+
+    from chain_sources import paths
+    from source import trajectory
+
+    limit = track_counting.get().merge_cosine - 1.e-6
+
+    class ResolvedBeamChain(BeamChain):
+        def turn_constraint(self, x):
+            (before, jac_before), (after, jac_after) = paths(x[:self.ng])
+            _, tangent, _, tangent_jac = trajectory(before, np.ones(1))
+            incoming, outgoing = tangent[0], after[3:6]
+            slope = outgoing @ tangent_jac[0] @ jac_before + incoming @ jac_after[3:6]
+            gradient = np.zeros(len(x))
+            gradient[:self.ng] = -slope
+            return limit - incoming @ outgoing, gradient
+
+        def inequality(self, x):
+            return np.r_[super().inequality(x), self.turn_constraint(x)[0]]
+
+        def inequality_jacobian(self, x):
+            return np.vstack([super().inequality_jacobian(x), self.turn_constraint(x)[1]])
+
+    return ResolvedBeamChain()
 
 
 def measured_axes(geometries):
@@ -60,6 +84,7 @@ def refine(
     physical_coverage=False,
     visibility_probability=False,
     lineage_union=False,
+    resolved_turn=False,
 ):
     """Fully qualify one physical basin with independent optical quadrature."""
     from balanced_search import feasible
@@ -72,9 +97,9 @@ def refine(
     event, model = competition.event, competition.model
     _, particles, x, _ = candidate
     for order in (16, 32, 64) if fine else (8, 16, 32):
-        coarse = factory(event, model.bg, particles, order)
+        coarse = factory(event, model.bg, particles, order, resolved_turn=resolved_turn)
         opt, x = fit(coarse, x, 36, 54, full_likelihood=True, check_initial=True)
-        high = factory(event, model.bg, particles, 2 * order)
+        high = factory(event, model.bg, particles, 2 * order, resolved_turn=resolved_turn)
         state = high(x, True)
         error = abs(state["ll"] - coarse(x, True)["ll"])
         if not (error < 0.01 and feasible(high, x) and high.hardware_margin(x) > 1e-5):

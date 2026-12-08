@@ -3,7 +3,7 @@ from dataclasses import replace
 import numpy as np
 
 
-def paths_for_ridge(model, geometry, template, ring):
+def paths_for_ridge(model, geometry, template, ring, particles=None):
     from material import material
     from physical_pulse import wavefront
     from qualified_optical_tracks import paths_for_cone
@@ -17,7 +17,11 @@ def paths_for_ridge(model, geometry, template, ring):
     omitted=template.amplitudes@template.shapes-template.amplitudes[ring]*template.shapes[ring]
     lower,upper=np.exp(model.bounds[-2])
     by_particle={}
-    for particle,path in paths_for_cone(model,cone,template.amplitudes[ring]):
+    paths = (
+        paths_for_cone(model, cone, template.amplitudes[ring])
+        if particles is None else paths_for_cone(model, cone, template.amplitudes[ring], particles)
+    )
+    for particle,path in paths:
         distance=path[9]*path[10]*1000.
         light=distance*receiver_values(model.pos,model.normals,path,6,particle)
         if min(light[0].sum(),light.sum())<=1.e-12:
