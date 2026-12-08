@@ -392,7 +392,10 @@ class Competition:
             realizations.append(("prompt", in_gate))
         ownership = {}
         for name, values in realizations:
-            parts = np.column_stack([values[:, list(group)].sum(1) for group in template.core_groups])
+            if template.core_groups:
+                parts = np.column_stack([values[:, list(group)].sum(1) for group in template.core_groups])
+            else:
+                parts = np.empty((len(values), 0))
             ownership[name] = np.column_stack([1.0 - parts.sum(1), parts])
         measured = []
         for j, (group, f) in enumerate(zip(template.core_groups, ownership["charge"].T[1:])):

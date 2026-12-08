@@ -161,6 +161,52 @@ class AnalyticReconstructionTests(unittest.TestCase):
                         else:
                             self.assertEqual(result["fractions"].shape, (0, 1))
 
+    def test_light_without_a_supported_ring_is_all_background(self):
+        from light_competition import Competition, Template
+
+        # The model predicts nonzero light from an uncounted track.
+        template = Template(
+            "uncounted_light", np.full((2, 2), .5), np.zeros((2, 1)), np.ones(2),
+            (), np.zeros(1, dtype=int), 2, {},
+        )
+        shares = np.array([[.25, .75], [.60, .40]])
+        present = np.empty((2, 0))
+        score = np.array([-.5, -.6])
+        observations = SimpleNamespace(
+            offsets=np.arange(3), coefficients=np.ones(2),
+            score=lambda *_: (score.sum(), np.zeros(2)),
+        )
+        choice = Competition.__new__(Competition)
+        choice.model = SimpleNamespace(
+            obs=observations, ix=np.arange(2), total=2., q=np.ones(2), active=np.arange(2),
+        )
+        choice.selection = SimpleNamespace(
+            time=np.zeros(2), gate=(-1, 2), width=np.ones(2),
+            score=lambda rates, centers: (score, np.zeros_like(rates), np.zeros_like(centers)),
+            ownership_with_score=lambda *args, **kwargs: (shares, shares, present, score),
+        )
+        choice.after_first_jitter = True
+        choice.prompt = True
+        choice.time_weight = 1.
+        choice.q = choice.model.q
+        choice.modules = np.zeros(2, dtype=int)
+        choice.conditional = lambda *_: []
+        choice.receiver_weights = None
+        choice.module_charge = False
+
+        with patch("prompt_result.ownership", return_value=(shares, present)), patch(
+            "prompt_result.log_probabilities", return_value=(score,)
+        ):
+            for fast_prompt in (False, True):
+                with self.subTest(fast_prompt=fast_prompt):
+                    choice.fast_prompt = fast_prompt
+                    result = choice.fit(template, initial_clocks=[0.], physical_coverage=True)
+                    self.assertEqual(result["count"], 0)
+                    self.assertEqual(result["neighborhoods"], [])
+                    for partition in result["fractions"].values():
+                        np.testing.assert_array_equal(partition, np.ones((2, 1)))
+                    np.testing.assert_allclose(result["uncounted_source_share"], shares[:, 1])
+
     def test_repeated_digit_does_not_supply_a_second_tube(self):
         from wcte.counting import TrackCounting, use_track_counting
         from wctering.seeding.analytic_count import eligible

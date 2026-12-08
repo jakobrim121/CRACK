@@ -11,7 +11,10 @@ def result(choice,t,amplitudes,rates,centers,clocks,evaluations,joint,coverage):
     masks=np.array([sum(1<<int(c) for c in g) for g in groups],dtype=np.int64)
     fractions,present=ownership(s.time,s.gate,rates[m.ix],centers[m.ix],s.width[m.ix],
                                 m.obs.offsets,m.obs.coefficients,masks)
-    parts=np.column_stack([fractions[:,list(g)].sum(1) for g in groups])
+    if groups:
+        parts = np.column_stack([fractions[:, list(group)].sum(1) for group in groups])
+    else:
+        parts = np.empty((len(fractions), 0))
     shares=np.column_stack([1.-parts.sum(1),parts])
     # This route is selected only for one digit per PMT. Consequently
     # the expected number of distinct hit PMTs is the sum of presence probabilities.
