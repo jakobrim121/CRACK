@@ -1,5 +1,7 @@
 # WCTE analytic ring finder
 
+Cherenkov Ring Arc Clustering Kit (CRACK)
+
 Reconstruct Cherenkov rings from one event's PMT IDs, measured charge and hit
 times. The analytic fitter returns a ring count and the measured charge
 assigned to each ring and to background.
