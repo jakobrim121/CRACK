@@ -1,9 +1,29 @@
-.DS_Store
-.ipynb_checkpoints/
+# Local build and test products
 .venv/
-__pycache__/
-*.py[cod]
-*.egg-info/
 build/
 dist/
-fit-output/
+*.egg-info/
+*.py[cod]
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.cache/
+*.so
+*.dylib
+*.nbc
+*.nbi
+.DS_Store
+
+# Event data and fit outputs belong outside version control.
+/events/
+/results/
+*.root
+*.npz
+!src/wcte_duet/_solver/**/*.npz
+!src/wcte_duet/_solver/*.npz
+/runtime.json
+
+# Interactive sessions and local tutorial products
+.ipynb_checkpoints/
+*.fit.npz

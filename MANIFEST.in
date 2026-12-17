@@ -1,0 +1,11 @@
+include README.md CONTRIBUTING.md NOTICE.md .gitattributes .gitignore
+recursive-include docs *.md *.png
+recursive-include tools *.py
+recursive-include examples *.py *.ipynb
+include examples/data/run2079_geometry.npz examples/data/wcsim_pion_300mev_event0.npz examples/data/wcte_run2079_entry15.root
+recursive-include licenses *
+recursive-include tests *.py
+recursive-include src/wcte_duet *
+global-exclude *.pyc *.pyo *.nbc *.nbi .DS_Store
+prune examples/.ipynb_checkpoints
+prune src/wcte_duet/_solver/.ruff_cache

@@ -1,0 +1,9 @@
+{
+  "commit": "848ba7df169c8b4bd4845f33717bbff250e26718",
+  "upstream": "https://github.com/jakobrim121/LicketyFit_official",
+  "sha256": {
+    "licketyfit/physics/reflections/module_return.py": "3eec8ff37892c43760a60a29ca577891e398f0eb5e01b5f54561f020715e0694",
+    "licketyfit/data/detectors/wcte_module_return.json": "b5ab9022fcb92aedf80f49c9f880d763a6a0add0564a5b636c3397123676e497",
+    "licketyfit/data/detectors/wcte_calibrated_dome_return.json": "555eabb93b9699694cbe967f79ae4f58f254b178caff6dac06a03dbe4e601a0f"
+  }
+}

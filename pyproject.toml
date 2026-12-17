@@ -1,11 +1,11 @@
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "wcte-ring-finder"
-version = "0.3.2"
-description = "Cherenkov ring reconstruction from WCTE PMT charge and timing"
+name = "wcte-duet"
+version = "2.4.0rc8"
+description = "CRACK: analytic WCTE Cherenkov ring reconstruction and incoming momentum estimation"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 license-files = ["licenses/*"]
@@ -17,16 +17,36 @@ dependencies = [
     "threadpoolctl==3.6.0",
 ]
 
-[project.optional-dependencies]
-notebook = [
-    "awkward>=2.6,<3",
-    "jupyterlab>=4,<5",
-    "matplotlib>=3.8,<4",
-    "uproot>=5.3,<6",
-]
+[project.urls]
+Repository = "https://github.com/jakobrim121/CRACK"
+Issues = "https://github.com/jakobrim121/CRACK/issues"
 
-[tool.setuptools.packages.find]
-include = ["wcte*"]
+[project.optional-dependencies]
+notebook = ["jupyterlab>=4", "matplotlib>=3.8", "uproot>=5", "awkward>=2"]
+root = ["uproot>=5"]
+test = ["pytest>=8", "ruff>=0.9"]
+
+[tool.setuptools]
+packages = ["wcte_duet"]
+package-dir = {"" = "src"}
+include-package-data = false
 
 [tool.setuptools.package-data]
-"*" = ["*.csv", "*.npz", "*.txt", "*.json", "*.c", "*.h"]
+wcte_duet = ["assets.json", "_solver/*", "_solver/**/*"]
+
+[tool.setuptools.exclude-package-data]
+"*" = ["**/__pycache__/*", "**/*.pyc", "**/*.pyo", "**/.DS_Store"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/wcte_duet/_solver/**/*.py" = ["E401", "E402", "E7", "I"]

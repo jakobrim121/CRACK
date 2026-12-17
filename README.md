@@ -1,119 +1,138 @@
-# Cherenkov Ring Arc Clustering Kit (CRACK)
+# CRACK · Cherenkov Ring Arc Clustering Kit
 
-Reconstruct Cherenkov rings from one event's PMT IDs, measured charge and hit
-times. The analytic fitter returns a ring count and the measured charge
-assigned to each ring and to background.
+CRACK reconstructs Cherenkov rings in the Water Cherenkov Test Experiment
+(WCTE). Its analytic fitter, **Duet**, uses detector geometry, charge and
+arrival times to estimate how much light each track contributed to each pulse.
+It supports pion, proton and muon beams.
 
-## Run the tutorial notebook
+[Run the tutorial](examples/WCTE_Ring_Finder_Tutorial.ipynb) ·
+[Fit your data](docs/usage.md) · [How the fitter works](docs/physics.md) ·
+[Updating from the previous API](docs/migration.md)
 
-Use Python 3.11 or 3.12 on Linux or macOS.
+![Simulated pion event with measured PMT charge on the left and two fitted rings plus background on the right](docs/images/simulated-pion.png)
+
+*WCSim event 0. Each circle represents a 19-PMT module. The right panel
+colors each tube by its largest contribution. The fit retains the fractional
+shares, including background, for analysis.*
+
+## Install
+
+Use Python 3.11 or 3.12 on Linux or macOS. From a new terminal, run
 
 ```sh
-git clone https://github.com/jakobrim121/ring_finder.git
-cd ring_finder
+git clone https://github.com/jakobrim121/CRACK.git
+cd CRACK
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[notebook]'
+python -m wcte_duet verify
+```
+
+The notebook installation includes ROOT reading and plotting. For a worker
+without Jupyter, install `.` for array inputs or `'.[root]'` for ROOT support.
+The checkout includes about 200 MB of detector and optical response tables.
+A C compiler enables additional optimizations. The first fit compiles numerical
+routines and can take several minutes. Reuse the process for a batch.
+
+## Try two events
+
+```sh
 jupyter lab examples/WCTE_Ring_Finder_Tutorial.ipynb
 ```
 
-Open the [tutorial notebook](examples/WCTE_Ring_Finder_Tutorial.ipynb) to see
-the fitted displays on GitHub. Run it top to bottom to reproduce them. The
-example runs offline after dependency installation. The first fit for each
-detector geometry can be slower while numerical kernels compile.
-
-| Example | Input |
-| --- | --- |
-| Simulated 300 MeV pion | Digitized hits from WCSim event 0 |
-| Real WCTE pion | Detector-only ROOT excerpt of Run 2079 entry 15 and its active-PMT survey |
-
-The ROOT excerpt contains one entry at index 0 and preserves event number
-15. The notebook applies the PMT readout mask and an upstream time window,
-then converts the run's calibrated ADC to PE. Apply your own event selection,
-trigger association and charge calibration before fitting real data.
-
-## Fit your arrays
-
-```python
-from wcte.api import fit_hits
-
-prediction, hypotheses, diagnostics = fit_hits(
-    pmt_ids, charges_pe, times_ns,
-    incoming_particle="pion",
-)
-ring_count = prediction["fractions"].shape[1] - 1
-```
-
-- Pass aligned one-dimensional arrays for a single event. Use PE for charge
-  and ns for time. Use WCTE IDs encoded as `100 * slot + position` with
-  zero-based positions. For zero-based WCSim tube IDs, pass
-  `pmt_id_space="wcsim"`.
-- The incoming particle hypothesis can be a pion, proton or muon.
-- The fitter selects prompt hits in `[-8, +7)` ns around the event's peak.
-  Pass `prompt_window_ns=(low, high)` to supply your own final gate in the
-  input clock. The likelihood uses that same half-open interval.
-- For beam muons, pass `incoming_particle="muon"` and a prompt window
-  derived from the beam trigger. The supplied window enables the
-  muon-specific review of extra rings. The command-line equivalent is
-  `--incoming-particle muon --prompt-window-ns LOW HIGH`.
-- The analytic path compares diffuse, optical and finite-track hypotheses
-  using charge and first-pulse timing. It accounts for unhit active PMTs.
-  With repeated prompt pulses on the same PMT, it uses the charge-only
-  comparison.
-- The 15-PMT support threshold and 7° merge angle reproduce the benchmark
-  settings. Support is a sum of inferred PMT detection probabilities.
-  Adjacent supported sections of a connected track can share a ring when
-  their turn falls within the merge angle.
-- Column zero of `fractions` and `shared_charge_pe` is background. Each
-  later column is a fitted ring. Rows correspond to retained pulses, and
-  `input_indices` maps them back to the original inputs.
-
-The default method, `analytic_track_evidence`, uses the analytic charge
-partition. To reproduce the legacy trained fitter, pass
-`count_method="trained"` in Python or `--count-method trained` on the command
-line. That method defaults to a 30-PMT support threshold and a 15° merge angle.
-
-For surveyed data, set `WCTE_SURVEY` before the first in-process fit. A
-survey NPZ contains `pmt_ids`, `positions_mm`, `inward_normals`,
-`module_slots` and `module_centers_mm`. Use one survey per process.
-`wcte.session.fit_event` starts a separate process and takes a `survey`
-argument, which lets the notebook fit both detector configurations.
-
-## Run from the command line
-
-Install the base package with `python -m pip install -e .`, then run the
-simulation example from the repository root.
+The [notebook](examples/WCTE_Ring_Finder_Tutorial.ipynb) fits a simulated
+300 MeV pion and a measured pion from Run 2079. It shows prompt charge,
+ring assignments and the initial track. The inputs are included. To run
+just the simulation from the command line, use an unused output filename.
 
 ```sh
-python -m wcte --input examples/data/wcsim_pion_300mev_event0.npz \
-  --incoming-particle pion --output fit-output
+python -m wcte_duet fit examples/data/wcsim_pion_300mev_event0.npz pion.fit.npz \
+  --particle pion --detector simulation --ids wcsim --momentum
+python examples/inspect_fit.py pion.fit.npz
 ```
 
-The input NPZ has `raw_pmt_ids`, `charges` and `times`. The CLI defaults
-to WCSim IDs. Use `--pmt-id-space wcte` and `--survey FILE` for surveyed
-WCTE data. For batch fits, use `--events MANIFEST.json` with an `events`
-list whose rows contain `file`, `event` and `incoming_particle`. Paths
-are relative to the manifest. `--workers N` fits events in parallel.
+## Fit one event in Python
 
-| Output | Contents |
+```python
+from wcte_duet import fit_hits, load_pulses
+
+ids, pe, ns = load_pulses("examples/data/wcsim_pion_300mev_event0.npz")
+result = fit_hits(
+    ids, pe, ns,
+    incoming_particle="pion",
+    detector="simulation",
+    pmt_id_space="wcsim",
+    min_pmts=15,
+    fit_momentum=True,
+)
+
+print("Visible ring candidates", result.mixed.count)
+print("In-flight interaction", result.in_flight)
+for column in range(result.mixed.count + 1):
+    hits = result.hits(column, view="mixed")
+    name = "Background" if column == 0 else f"Ring {column}"
+    print(name, hits.charges_pe.sum(), "PE")
+
+beam = result.hadronic.beam_column
+if beam:
+    initial = result.hits(beam, view="hadronic")
+    print(initial.pmt_ids, initial.charges_pe, initial.times_ns)
+```
+
+Supply **one row per pulse**. Charge is in photoelectrons (PE) and time is
+in nanoseconds. Repeated photomultiplier tube (PMT) IDs are valid. Retain
+delayed light when available. WCSim indices start at zero. WCTE IDs use
+`100 * slot + position` with positions from 0 to 18.
+
+## Measured data
+
+Start a fresh Python process when changing detector or live channel list.
+Provide calibrated pulses from one selected trigger and the complete live
+PMT list, including tubes with zero charge.
+
+```python
+from wcte_duet import fit_hits, load_active_pmts
+
+live = load_active_pmts("production.root")  # Configuration.good_wcte_pmts
+result = fit_hits(
+    ids, pe, ns,                       # Calibrated WCTE pulses for one event
+    incoming_particle="proton",
+    detector="wcte",
+    active_pmt_ids=live,
+    pmt_id_space="wcte",
+)
+```
+
+See [the ROOT example](examples/run2079.py) for the supplied excerpt.
+Use your own trigger, calibration and channel configuration for a new run.
+The fitter needs no run number or nominal beam momentum.
+
+## Read the result
+
+| Analysis question | Use |
 | --- | --- |
-| `prediction.npz` | Retained PMTs, charges, input indices, fractional shares, shared PE and display labels |
-| `original_fit.json` | Selected hypothesis and its competitors |
-| `comparison.json` | Fitter options, supporting evidence and timing |
-| `runs.json` | Event IDs, ring counts, output paths and CPU timings |
+| How many visible candidates are there, including electron and positron rings? | `result.mixed.count` |
+| Which distinct images can be separated optically? | `result.resolved` and its mapping `result.sources` |
+| Which light belongs to the initial track? | `result.hadronic.beam_column` and `result.incoming`. A zero beam column means the initial ring was unidentified. |
+| Which pulses contributed to a particular ring? | `result.hits(column, view="mixed")` returns mapped IDs, assigned PE, times, fractions and original input indices. |
+| Is there evidence for an in-flight hadronic interaction? | `result.in_flight`. A muon or a fixed prompt window gives `None`, meaning unavailable. |
+| Where was the first interaction? | `result.first_interaction_cm` and `result.vertex_frame`. A missing point is `None`. Check `result.axial_position_only` before using x or y. |
+| What was the incident momentum? | Request `fit_momentum=True` for pions or protons. Check `result.momentum` before reading `momentum_mev_c` or `kinetic_mev`. |
 
-## Source layout
+The three partitions describe the **same prompt pulses**. Column zero is
+background in each. Ring columns start at one and belong to one partition.
+A pulse can contribute to more than one ring. The charges from `hits` are
+already weighted. Use `result.input_indices` to recover the original rows.
 
-| Path | Purpose |
-| --- | --- |
-| `wcte/api.py`, `wcte/cli.py`, `wcte/session.py` | Array, command-line and isolated-process entry points |
-| `wcte/fast_track_search.py`, `wcte/track_reviews.py`, `wcte/track_selection.py` | Analytic hypothesis search, evidence and ring selection |
-| `wcte/model/`, `wcte/data/`, `wcte/track_models/` | Detector geometry, optical models, transport and calibration |
-| `wcte/reviews/` | Track and light hypotheses and charge assignment |
-| `wcte/display.py`, `wcte/display_data/` | Detector projection and event displays |
-| `examples/` | Tutorial and its two example inputs |
-| `tests/` | Check the ring definition and analytic reconstruction with `python -m unittest discover -s tests -v` |
+Ring count and the interaction flag answer different questions. A projectile
+can stop producing light after a collision, or produce a visible shower
+without a second hadronic track. See [validation and limitations](docs/validation.md)
+before interpreting rates or selecting vertices.
 
-The detector projection uses the LicketyFit event display. Third-party
-notices are in `licenses/`.
-[LicketyFit event display](https://github.com/jakobrim121/LicketyFit_official/tree/main/event_display)
+## Where to go next
+
+- [Analysis guide](docs/usage.md) covers timing, adjustable cuts, input formats and batches.
+- [Momentum guide](docs/momentum.md) explains the estimator and its quality checks.
+- [Source guide](docs/source-guide.md) traces one fit through the solver.
+- [Contributing](CONTRIBUTING.md) covers tests, numerical changes and builds.
+- [Notices](NOTICE.md) records the origins of code, examples and calibration tables.

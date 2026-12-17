@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.npz binary
+*.png binary
+*.pdf binary
+
+# Preserve numerical tables byte for byte, including terminal record separators.
+**/estar_water*.txt -text whitespace=-blank-at-eof
+**/*_coefficients.h -text whitespace=-blank-at-eof

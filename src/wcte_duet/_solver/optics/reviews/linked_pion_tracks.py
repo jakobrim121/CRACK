@@ -1,0 +1,316 @@
+"""Resolve bright downstream pion sections on a common charged trajectory."""
+
+import numpy as np
+
+from .inelastic_path import InelasticPath
+from .simultaneous_turns import fit_joint, point
+from ..track_models.staged_physics.primary import Aperture
+
+
+class SurveyedInelasticPath(InelasticPath):
+    def full(self, coordinates):
+        x, jac, margin, gradient = super().full(coordinates)
+        radius = Aperture().radius
+        aperture = (radius**2 - x[:2] @ x[:2]) / radius
+        derivative = -2.0 * (x[:2] @ jac[:2]) / radius
+        return x, jac, np.r_[margin, aperture], np.vstack([gradient, derivative])
+
+
+def archived_paths(row):
+    from ..model.charged_chain.chain_sources import paths
+
+    if "_transport" in row:
+        kinds, parameters = row["_transport"]
+        arc = [p for p, _ in paths(np.asarray(parameters)[:-2])]
+        return tuple(zip(kinds, arc, strict=True))
+    direct = row.get("_wall_direct_geometry", {})
+    if sorted(direct) == list(range(1, 2 * len(direct) + 1, 2)):
+        return tuple(direct[c] for c in sorted(direct))
+    return ()
+
+
+def prefixes(rows, incoming):
+    geometry = Aperture()
+    measured = [archived_paths(r) for r in rows]
+    branches = [
+        (r["branch_particle"], r["branch_path"])
+        for r in rows
+        if r.get("branch_particle") == "pion" and "branch_path" in r
+    ]
+    seeds = []
+    for pair in measured:
+        if not pair:
+            continue
+        kind, a = pair[0]
+        if (
+            kind != incoming
+            or abs(a[2] - geometry.z) > 0.012
+            or np.linalg.norm(a[:2]) > 0.09
+            or a[5] < 0.92
+        ):
+            continue
+        for base in (pair, pair[:2]):
+            if 2 <= len(base) <= 3 and base[-1][0] == "pion":
+                seeds.append(base)
+        if len(pair) <= 2:
+            _, tail = pair[-1]
+            terminal = tail[:3] + tail[9] * tail[10] * tail[3:6]
+            seeds.extend(
+                (*pair, (sp, p))
+                for sp, p in branches
+                if np.linalg.norm(p[:3] - terminal) < 0.085 and p[3:6] @ tail[3:6] < 0.985
+            )
+    found = []
+    for base in seeds:
+        if any(
+            len(b) == len(base)
+            and np.linalg.norm(b[0][1][:3] - base[0][1][:3]) < 0.08
+            and all(
+                p[3:6] @ q[3:6] > 0.988 and abs(p[9] * p[10] - q[9] * q[10]) < 0.07
+                for (_, p), (_, q) in zip(base, b, strict=True)
+            )
+            for b in found
+        ):
+            continue
+        found.append(base)
+    return found[:6]
+
+
+def directions(u, measured):
+    from .local_interaction import direction_chart
+
+    v, w = direction_chart(u)
+    azimuth = np.linspace(0.0, 2.0 * np.pi, 12, endpoint=False)
+    axis = np.cos(azimuth)[:, None] * v + np.sin(azimuth)[:, None] * w
+    turns = np.radians([9.0, 16.0, 24.0, 37.0, 53.0])
+    steps = np.cos(turns)[:, None, None] * u + np.sin(turns)[:, None, None] * axis
+    candidates = np.vstack([steps.reshape(-1, 3), *measured])
+    _, keep = np.unique(np.round(candidates, 2), axis=0, return_index=True)
+    candidates = candidates[np.sort(keep)]
+    alignment = candidates @ u
+    return candidates[(alignment < 0.993) & (alignment > -0.5)]
+
+
+def shortlist(model, vertex, axis, expected, opening, directions):
+    from .branch_emission import scan
+    from ..model.search.timed_charged_light import projected_aperture
+
+    _, gradient = model.obs.score(expected, model.ix)
+    info = (1.0 - model.obs.r) / (1.0 + 1.0 / model.obs.shape) / np.maximum(expected, 0.045)
+    found = []
+    # Sample the entrance and the approximate middle of the next interval.
+    # The full finite-path integral ranks the finalists from both positions.
+    for position_m in (vertex, vertex + 0.13 * axis):
+        displacement = 0.001 * model.pos - position_m
+        length = np.maximum(0.001, np.linalg.norm(displacement, axis=1))
+        ray = displacement / length[:, None]
+        incidence = -np.einsum("ij,ij->i", model.normals, ray)
+        exposure = projected_aperture(incidence[:, None])[:, 0] / (length**2 + 0.01)
+        cosines = np.cos(np.clip(opening + np.radians([-4.0, 0.0, 3.0]), 0.10, 0.74))
+        values, _ = scan(ray, exposure, np.clip(-gradient, -5.0, 15.0), info, directions, cosines)
+        rank = np.argsort(-values.max(1), kind="stable")
+        found.extend(rank[:8])
+    return directions[np.unique(found)]
+
+
+def coarse(choice, old, base, measured):
+    from ..model.search.charge_starts import allowed_chord, recoil_start
+    from .finite_chains import factory
+    from ..model.bridge_soft_mesh.geometry import hardware_margin
+    from ..model.bridge_soft_mesh.material import material
+    from .value_only_receiver import receiver_values
+
+    m = choice.model
+    particles = tuple(k for k, _ in base) + ("pion",)
+    paths = np.array([p for _, p in base])
+    paths[:, 6:9] = 0.0
+    port = Aperture()
+    paths[0, :2] *= min(1.0, (port.radius - 1.0e-6) / max(1.0e-12, np.linalg.norm(paths[0, :2])))
+    paths[0, 2] = port.z
+    # Track origins are generated by the preceding endpoints.
+    for h in range(1, len(paths)):
+        a = paths[h - 1]
+        paths[h, :3] = a[:3] + a[9] * a[10] * a[3:6]
+    last = paths[-1]
+    old_length = last[9] * last[10]
+    sphere = directions(last[3:6], measured)
+    pion = material("pion")
+    black = old["_rates"][:, 0]
+    response = m.response
+    width = float(np.clip(last[11], *m.bounds[11]))
+
+    def light(sp, path):
+        return (1000.0 * response * path[9] * path[10]) * receiver_values(
+            m.pos, m.normals, path, 4, sp
+        ).sum(0)
+
+    stationary = black + sum(
+        (light(sp, p) for sp, p in zip(particles, paths[:-1])), start=np.zeros(len(black))
+    )
+    proposed = []
+    for length_scale in (0.58, 0.78, 1.03, 1.36):
+        length = min(0.94 * last[9], max(0.025, length_scale * old_length))
+        parent = last.copy()
+        parent[10] = length / parent[9]
+        vertex = parent[:3] + length * parent[3:6]
+        prior = stationary + light("pion", parent)
+        head = float(pion["energy_at"](1000.0 * (parent[9] - length)))
+        minimum = float(pion["energy_at"](pion["margin_mm"]))
+        for fraction in (0.68, 0.93):
+            energy = min(0.96 * pion["energy"][-1], max(minimum + 12.0, fraction * head))
+            distance = 0.001 * float(pion["range_at"](energy))
+            representative = float(pion["energy_at"](780.0 * distance))
+            speed = np.sqrt(1.0 - (1.0 + representative / pion["mass"]) ** -2)
+            opening = np.arccos(np.clip(1.0 / (pion["index"] * speed), 0.0, 1.0))
+            for axis in shortlist(m, vertex, parent[3:6], prior, opening, sphere):
+                chord = allowed_chord(vertex, axis)
+                if chord is None or chord[0] > 0.0 or chord[1] < 0.04:
+                    continue
+                for span in (0.39, 0.73):
+                    travel = min(span * distance, 0.98 * chord[1])
+                    leaf = np.r_[vertex, axis, np.zeros(3), distance, travel / distance, width]
+                    score = m.obs.score(prior + light("pion", leaf), m.ix)[0]
+                    proposed.append((score, parent, leaf))
+    template = factory(choice.event, m.bg, particles, 4)
+    modes = []
+    for score, parent, leaf in sorted(proposed, key=lambda r: -r[0]):
+        if any(
+            leaf[3:6] @ z[3:6] > 0.982 and np.linalg.norm(leaf[:3] - z[:3]) < 0.07
+            for _, _, _, z in modes
+        ):
+            continue
+        legs = np.vstack([paths[:-1], parent, leaf])
+        if any(hardware_margin(p) <= 1.0e-6 for p in legs):
+            continue
+        theta = np.r_[
+            legs[0, :3], legs[:, 3:].ravel(), np.log(response), np.log(max(1.0, black.sum()))
+        ]
+        theta = recoil_start(template, theta)
+        if theta is not None:
+            modes.append((score, particles, theta, leaf))
+        if len(modes) >= 3:
+            break
+    return modes
+
+
+def matched_light(choice, incumbent, particles, start):
+    from ..model.search.charge_probe import charge_state
+    from .finite_chains import factory
+    from .matched_beam_continuation import matched_scene
+    from .value_only_receiver import kernel
+
+    model = factory(choice.event, choice.model.bg, particles, 4)
+    _, field, cores = charge_state(model, start, integrate=kernel)
+    local = cores[:, model.ix].sum(0)
+    visible = local / np.maximum(1.0e-20, local + incumbent["_rates"][model.ix, 0])
+    scene = matched_scene(choice, incumbent, visible)
+    if scene is not None:
+        soft, external = scene
+        value = model.obs.score(field + soft[0].sum(1), model.ix)[0]
+        return value, soft, external
+    empty = np.empty((len(choice.model.pos), 0))
+    index = np.zeros(0, dtype=int)
+    value = model.obs.score(field, model.ix)[0]
+    return value, (empty, empty, index, index, {}, 0, (), empty.T), np.arange(incumbent["count"])
+
+
+def measured_improvement(choice, incumbent, candidate, external):
+    from .expected_dice import partition
+    from .matched_beam_continuation import preserve
+    from .photon_partition import photon_numbers
+    from .visible_charge_comparison import added_ring
+
+    before, after = (r["fractions"]["prompt"] for r in (incumbent, candidate))
+    charge = candidate["charge_by_module"] - incumbent["charge_by_module"]
+    pulse = candidate["joint_by_module"] - incumbent["joint_by_module"] - charge
+    spread = 2.0 * charge + 0.70 * pulse
+    gain = point(candidate, choice.event) - point(incumbent, choice.event)
+    log_hits = np.log(max(2, len(choice.q)))
+    if gain < 4.0 * log_hits or gain - spread.max(initial=0.0) < 2.0 * log_hits:
+        return False
+    if not preserve(choice, incumbent, candidate, external):
+        return False
+    if candidate["count"] == incumbent["count"]:
+        # Require enough new charge to justify a same-count reconstruction
+        # even after the public PMT partition has been applied.
+        ids = choice.event.pmt_ids
+        photons = photon_numbers(choice.model.q)
+        cap = np.minimum(choice.model.q, 2.0)
+        before = partition(before, photons, cap, ids)
+        after = partition(after, photons, cap, ids)
+        recovered = cap * np.maximum(0.0, before[:, 0] - after[:, 0])
+        if (
+            recovered.sum() < 2.5 * choice.minimum
+            or np.count_nonzero(recovered > 0.8) < choice.minimum
+        ):
+            return False
+    moved = np.maximum(0.0, before[:, 0] - after[:, 0])
+    fresh = choice.q * moved
+    modules = choice.event.pmt_ids // 100
+    mass = np.bincount(modules, weights=fresh)
+    if fresh.sum() < choice.minimum or fresh.sum() ** 2 < 4.0 * (mass @ mass):
+        return False
+    if candidate["count"] > incumbent["count"]:
+        added = added_ring(before, after, choice.model.q, modules)
+        return (
+            added["weakest_retention"] >= 0.90
+            and added["fresh_dominant_pmts"] >= choice.minimum
+            and added["effective_modules"] >= 4.0
+            and added["fresh_capped_pe"] >= 1.25 * choice.minimum
+        )
+    return True
+
+
+def compare(choice, incumbent, records, incoming):
+    from ..model.search.beam_window_light import crosses_hardware
+    from ..model.charged_chain.chain_sources import paths
+    from .indirect_light import extend
+    from .receiver_dispersion import rescore
+
+    if (
+        incoming not in ("pion", "proton")
+        or not 3 <= incumbent["count"] <= 4
+        or "_template" not in incumbent
+        or choice.q @ incumbent["fractions"]["prompt"][:, 0] < 2.0 * choice.minimum
+    ):
+        return []
+    rows = sorted(records, key=lambda row: -point(row, choice.event))
+    base = prefixes(rows, incoming)
+    if not base:
+        return []
+    measured = [p[3:6] for row in rows for _, p in archived_paths(row)]
+    measured.extend(
+        r["branch_path"][3:6]
+        for r in rows
+        if r.get("branch_particle") == "pion" and "branch_path" in r
+    )
+    modes = [
+        proposal for prefix in base for proposal in coarse(choice, incumbent, prefix, measured)
+    ]
+    baseline = choice.model.obs.score(incumbent["_rates"].sum(1), choice.model.ix)[0]
+    # Keep separated seeds with enough measured charge to justify a full fit.
+    floor = baseline - 6.0 * np.sqrt(len(choice.q))
+    usable = []
+    for _, particles, start, leaf in modes:
+        value, soft, external = matched_light(choice, incumbent, particles, start)
+        if value > floor:
+            usable.append((value, particles, start, soft, external))
+    usable.sort(key=lambda row: -row[0])
+    accepted = []
+    for _, particles, start, soft, external in usable[:2]:
+        fit = fit_joint(
+            choice, particles, start, soft, "inelastic", inelastic_chart=SurveyedInelasticPath
+        )
+        if fit is None or any(crosses_hardware(p) for p, _ in paths(fit["parameters"][:-2])):
+            continue
+        if np.linalg.norm(fit["parameters"][:2]) > Aperture().radius + 1.0e-6:
+            continue
+        variants = [
+            r
+            for r in (fit, extend(choice, fit))
+            if r is not None and incumbent["count"] <= r["count"] <= incumbent["count"] + 1
+        ]
+        for row in rescore(choice, variants):
+            if measured_improvement(choice, incumbent, row, external):
+                accepted.append(dict(row, label="linked_pion_" + row["label"]))
+    return [max(accepted, key=lambda row: point(row, choice.event))] if accepted else []
